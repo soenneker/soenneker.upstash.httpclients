@@ -14,6 +14,8 @@ namespace Soenneker.Upstash.HttpClients;
 
 public sealed class UpstashOpenApiHttpClient : IUpstashOpenApiHttpClient
 {
+    private readonly string _httpClientCacheKey = $"{nameof(UpstashOpenApiHttpClient)}:{Guid.NewGuid():N}";
+
     private readonly IHttpClientCache _httpClientCache;
     private readonly IConfiguration _config;
 
@@ -27,7 +29,7 @@ public sealed class UpstashOpenApiHttpClient : IUpstashOpenApiHttpClient
 
     public ValueTask<HttpClient> Get(CancellationToken cancellationToken = default)
     {
-        return _httpClientCache.Get(nameof(UpstashOpenApiHttpClient), (config: _config, baseUrl: _config["Upstash:ClientBaseUrl"] ?? _prodBaseUrl), static state =>
+        return _httpClientCache.Get(_httpClientCacheKey, (config: _config, baseUrl: _config["Upstash:ClientBaseUrl"] ?? _prodBaseUrl), static state =>
         {
             var email = state.config.GetStringStrict("Upstash:Email");
             var apiKey = state.config.GetStringStrict("Upstash:ApiKey");
@@ -55,11 +57,11 @@ public sealed class UpstashOpenApiHttpClient : IUpstashOpenApiHttpClient
 
     public void Dispose()
     {
-        _httpClientCache.RemoveSync(nameof(UpstashOpenApiHttpClient));
+        _httpClientCache.RemoveSync(_httpClientCacheKey);
     }
 
     public ValueTask DisposeAsync()
     {
-        return _httpClientCache.Remove(nameof(UpstashOpenApiHttpClient));
+        return _httpClientCache.Remove(_httpClientCacheKey);
     }
 }
