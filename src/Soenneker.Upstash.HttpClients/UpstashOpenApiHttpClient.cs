@@ -14,12 +14,12 @@ namespace Soenneker.Upstash.HttpClients;
 
 public sealed class UpstashOpenApiHttpClient : IUpstashOpenApiHttpClient
 {
-    private readonly string _httpClientCacheKey = $"{nameof(UpstashOpenApiHttpClient)}:{Guid.NewGuid():N}";
+    private readonly string _httpClientCacheKey = CreateCacheKey();
 
     private readonly IHttpClientCache _httpClientCache;
     private readonly IConfiguration _config;
 
-    private const string _prodBaseUrl = "https://api.upstash.com/v2/";
+    private static readonly Uri _prodBaseAddress = new("https://api.upstash.com/v2/");
 
     public UpstashOpenApiHttpClient(IHttpClientCache httpClientCache, IConfiguration config)
     {
@@ -29,30 +29,62 @@ public sealed class UpstashOpenApiHttpClient : IUpstashOpenApiHttpClient
 
     public ValueTask<HttpClient> Get(CancellationToken cancellationToken = default)
     {
-        return _httpClientCache.Get(_httpClientCacheKey, (config: _config, baseUrl: _config["Upstash:ClientBaseUrl"] ?? _prodBaseUrl), static state =>
+        return _httpClientCache.Get(_httpClientCacheKey, _config, static config =>
         {
-            var email = state.config.GetStringStrict("Upstash:Email");
-            var apiKey = state.config.GetStringStrict("Upstash:ApiKey");
+            string? baseUrl = config["Upstash:ClientBaseUrl"];
+            if (baseUrl is not null && (!baseUrl.EndsWith('/') || baseUrl.EndsWith("//", StringComparison.Ordinal)))
+                baseUrl = string.Concat(baseUrl.AsSpan().TrimEnd('/'), "/");
+
+            var email = config.GetStringStrict("Upstash:Email");
+            var apiKey = config.GetStringStrict("Upstash:ApiKey");
             if (string.IsNullOrWhiteSpace(email) || email.Contains(':') || string.IsNullOrWhiteSpace(apiKey))
                 throw new InvalidOperationException("Upstash:Email and Upstash:ApiKey must be nonempty; the email cannot contain a colon.");
 
-            var baseUri = new Uri(state.baseUrl.TrimEnd('/') + "/", UriKind.Absolute);
+            Uri baseUri = baseUrl is null ? _prodBaseAddress : new Uri(baseUrl, UriKind.Absolute);
             if (baseUri.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(baseUri.UserInfo) ||
                 !string.IsNullOrEmpty(baseUri.Query) || !string.IsNullOrEmpty(baseUri.Fragment))
                 throw new InvalidOperationException("Upstash:ClientBaseUrl must be an HTTPS URL without credentials, query, or fragment.");
-
-            string credentials = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{email}:{apiKey}"));
 
             return new HttpClientOptions
             {
                 BaseAddress = baseUri,
                 DefaultRequestHeaders = new Dictionary<string, string>
                 {
-                    {"Authorization", $"Basic {credentials}"},
+                    {"Authorization", CreateBasicHeader(email, apiKey)},
                     {"Accept", "application/json"},
                 }
             };
         }, cancellationToken);
+    }
+
+    private static string CreateBasicHeader(string user, string password)
+    {
+        const string prefix = "Basic ";
+        int count = checked(Encoding.UTF8.GetByteCount(user) + 1 + Encoding.UTF8.GetByteCount(password));
+        int length = checked(prefix.Length + (count + 2) / 3 * 4);
+        return string.Create(length, (user, password, count), static (destination, state) =>
+        {
+            prefix.AsSpan().CopyTo(destination);
+            Span<byte> bytes = state.count <= 256 ? stackalloc byte[state.count] : new byte[state.count];
+            try
+            {
+                int offset = Encoding.UTF8.GetBytes(state.user, bytes);
+                bytes[offset++] = (byte)':';
+                Encoding.UTF8.GetBytes(state.password, bytes[offset..]);
+                Convert.TryToBase64Chars(bytes, destination[prefix.Length..], out _);
+            }
+            finally
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes);
+            }
+        });
+    }
+
+    private static string CreateCacheKey()
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        Guid.NewGuid().TryWriteBytes(bytes);
+        return System.Buffers.Text.Base64Url.EncodeToString(bytes);
     }
 
     public void Dispose()
