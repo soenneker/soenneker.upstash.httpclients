@@ -10,12 +10,13 @@ using Soenneker.Dtos.HttpClientOptions;
 using Soenneker.Extensions.Configuration;
 using Soenneker.Upstash.HttpClients.Abstract;
 using Soenneker.Utils.HttpClientCache.Abstract;
+using Soenneker.Utils.HttpClientCache;
 
 namespace Soenneker.Upstash.HttpClients;
 
 public sealed class UpstashOpenApiHttpClient : IUpstashOpenApiHttpClient
 {
-    private readonly string _httpClientCacheKey = CreateCacheKey();
+    private readonly string _httpClientCacheKey = HttpClientCacheKey.Create();
 
     private readonly IHttpClientCache _httpClientCache;
     private readonly IConfiguration _config;
@@ -84,13 +85,6 @@ public sealed class UpstashOpenApiHttpClient : IUpstashOpenApiHttpClient
                     ArrayPool<byte>.Shared.Return(rented);
             }
         });
-    }
-
-    private static string CreateCacheKey()
-    {
-        Span<byte> bytes = stackalloc byte[16];
-        Guid.NewGuid().TryWriteBytes(bytes);
-        return System.Buffers.Text.Base64Url.EncodeToString(bytes);
     }
 
     public void Dispose()
